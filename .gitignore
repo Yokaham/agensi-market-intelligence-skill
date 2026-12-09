@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+build/
+dist/
+*.egg-info/
+
+# Virtual environments & secrets
+.venv/
+venv/
+.env
+.env.*
+*.pem
+*.key
+secrets/
+
+# Caches & generated data
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+data/
+logs/
