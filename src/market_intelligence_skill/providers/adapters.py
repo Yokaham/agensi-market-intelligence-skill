@@ -38,12 +38,27 @@ def _parse_utc(raw: str | None) -> datetime | None:
         return None
 
 
-def _http_get_text(url: str, *, headers: dict[str, str], timeout: float = 15.0) -> str:
+def _http_get_text(
+    url: str,
+    *,
+    headers: dict[str, str],
+    timeout: float = 15.0,
+    max_response_bytes: int = 2_000_000,
+) -> str:
     req = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw: bytes = resp.read()
+            status = getattr(resp, "status", 200)
+            if status != 200:
+                raise EvidenceProviderError(f"Unexpected HTTP status {status} for {url}")
+            raw: bytes = resp.read(max_response_bytes + 1)
+            if len(raw) > max_response_bytes:
+                raise EvidenceProviderError(
+                    f"Response exceeded {max_response_bytes} bytes limit for {url}"
+                )
             return raw.decode("utf-8", errors="replace")
+    except EvidenceProviderError:
+        raise
     except Exception as exc:
         raise EvidenceProviderError(f"HTTP request failed for {url}: {exc}") from exc
 
@@ -82,16 +97,17 @@ class YahooFinanceRSSProvider(EvidenceProvider):
                 continue  # Never invent missing publication dates
             link = (elem.findtext("link") or "").strip()
             desc = (elem.findtext("description") or "").strip()
+            orig_pub = (elem.findtext("source") or "").strip() or "Yahoo Finance RSS"
             items.append(
                 EvidenceItem(
                     canonical_url=link,
                     title=title,
                     summary=desc,
-                    publisher="Yahoo Finance RSS",
+                    publisher=orig_pub,
                     category="financial_news",
                     published_at=pub_dt,
                     retrieved_at=retrieved_at,
-                    credibility_tier=CredibilityTier.MAJOR_FINANCIAL_WIRE,
+                    credibility_tier=CredibilityTier.AGGREGATOR_OR_DISCOVERY,
                     entities=(subject.upper(),),
                 )
             )
@@ -201,7 +217,7 @@ class GDELTDocProvider(EvidenceProvider):
                     category="policy_and_macro",
                     published_at=pub_dt,
                     retrieved_at=retrieved_at,
-                    credibility_tier=CredibilityTier.INDUSTRY_TRADE_PRESS,
+                    credibility_tier=CredibilityTier.AGGREGATOR_OR_DISCOVERY,
                     entities=(subject.upper(),),
                 )
             )

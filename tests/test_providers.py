@@ -3,6 +3,7 @@
 import json
 import time
 from datetime import UTC, datetime, timedelta
+from typing import Self
 from unittest.mock import patch
 
 import pytest
@@ -163,3 +164,95 @@ def test_rate_limiter_cache_and_error_handling() -> None:
     time.sleep(0.02)
     assert cache.get("k") is None
     _ = timedelta(seconds=1)
+
+
+def test_credibility_tiers_url_dedup_and_http_guards() -> None:
+    from market_intelligence_skill.models import CredibilityTier
+    from market_intelligence_skill.providers.adapters import _http_get_text
+    from market_intelligence_skill.providers.base import EvidenceItem
+
+    now = datetime.now(UTC)
+    rss_with_source = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0"><channel>
+      <item>
+        <title>Apple supply update</title>
+        <link>https://Example.COM/news/apple/?utm_source=yahoo&amp;id=1#top</link>
+        <pubDate>Tue, 09 Dec 2026 08:00:00 GMT</pubDate>
+        <source>Reuters</source>
+      </item>
+    </channel></rss>"""
+    y_items = YahooFinanceRSSProvider.parse_rss(rss_with_source, "AAPL", now)
+    assert len(y_items) == 1
+    assert y_items[0].credibility_tier == CredibilityTier.AGGREGATOR_OR_DISCOVERY
+    assert y_items[0].publisher == "Reuters"
+
+    g_items = GDELTDocProvider.parse_gdelt_json(
+        {
+            "articles": [
+                {
+                    "title": "Policy note",
+                    "url": "https://example.com/policy-1/",
+                    "seendate": "20261209T080000Z",
+                    "domain": "ft.com",
+                }
+            ]
+        },
+        "NVDA",
+        now,
+    )
+    assert len(g_items) == 1
+    assert g_items[0].credibility_tier == CredibilityTier.AGGREGATOR_OR_DISCOVERY
+    assert g_items[0].publisher == "ft.com"
+
+    # Canonical URL dedup strips utm_*, trailing slash, and #fragment
+    item_a = EvidenceItem(
+        canonical_url="https://Example.COM/news/apple/?utm_source=yahoo&id=1#top",
+        title="Apple supply update",
+        summary="",
+        publisher="Reuters",
+        category="financial_news",
+        published_at=now,
+        retrieved_at=now,
+        credibility_tier=CredibilityTier.AGGREGATOR_OR_DISCOVERY,
+    )
+    item_b = EvidenceItem(
+        canonical_url="https://example.com/news/apple?id=1",
+        title="Apple supply update",
+        summary="",
+        publisher="Reuters",
+        category="financial_news",
+        published_at=now,
+        retrieved_at=now,
+        credibility_tier=CredibilityTier.AGGREGATOR_OR_DISCOVERY,
+    )
+    assert item_a.dedup_key == item_b.dedup_key
+
+    class _FakeResp:
+        def __init__(self, status: int, body: bytes) -> None:
+            self.status = status
+            self._body = body
+
+        def read(self, n: int = -1) -> bytes:
+            return self._body if n < 0 else self._body[:n]
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    with (
+        patch("urllib.request.urlopen", return_value=_FakeResp(503, b"unavailable")),
+        pytest.raises(EvidenceProviderError, match="Unexpected HTTP status 503"),
+    ):
+        _http_get_text("https://example.com/feed", headers={"User-Agent": "test"})
+
+    with (
+        patch("urllib.request.urlopen", return_value=_FakeResp(200, b"x" * 100)),
+        pytest.raises(EvidenceProviderError, match="Response exceeded 50 bytes limit"),
+    ):
+        _http_get_text(
+            "https://example.com/feed",
+            headers={"User-Agent": "test"},
+            max_response_bytes=50,
+        )

@@ -60,7 +60,27 @@ class EvidenceItem:
 
     @property
     def dedup_key(self) -> str:
-        base = self.canonical_url.strip().lower() or f"{self.publisher}:{self.title}".lower()
+        from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+
+        raw_url = self.canonical_url.strip()
+        if raw_url:
+            parsed = urlparse(raw_url)
+            kept_qs = [
+                (k, v) for k, v in parse_qsl(parsed.query) if not k.lower().startswith("utm_")
+            ]
+            norm_path = parsed.path.rstrip("/") or "/"
+            base = urlunparse(
+                (
+                    parsed.scheme.lower(),
+                    parsed.netloc.lower(),
+                    norm_path,
+                    "",
+                    urlencode(kept_qs),
+                    "",
+                )
+            )
+        else:
+            base = f"{self.publisher}:{self.title}".lower()
         return hashlib.sha256(base.encode("utf-8")).hexdigest()[:24]
 
     def to_factual_claim(self) -> FactualClaim:

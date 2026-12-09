@@ -15,6 +15,7 @@ _CREDIBILITY_WEIGHTS: dict[CredibilityTier, float] = {
     CredibilityTier.PRIMARY_FILING_OR_POLICY: 1.0,
     CredibilityTier.MAJOR_FINANCIAL_WIRE: 0.85,
     CredibilityTier.INDUSTRY_TRADE_PRESS: 0.70,
+    CredibilityTier.AGGREGATOR_OR_DISCOVERY: 0.50,
     CredibilityTier.UNVERIFIED_BLOG_OR_SOCIAL: 0.35,
 }
 

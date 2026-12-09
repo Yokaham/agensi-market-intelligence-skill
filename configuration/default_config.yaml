@@ -13,6 +13,7 @@ credibility_tiers:
   primary_filing_or_policy: 1.0
   major_financial_wire: 0.85
   industry_trade_press: 0.70
+  aggregator_or_discovery: 0.50
   unverified_blog_or_social: 0.35
 
 confidence_bounds:
