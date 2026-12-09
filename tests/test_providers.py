@@ -143,12 +143,14 @@ def test_rate_limiter_cache_and_error_handling() -> None:
     cache = InMemoryTTLCache(ttl_seconds=0.01)
     q = EvidenceQuery(subject="AAPL")
     p = YahooFinanceRSSProvider(rate_limiter=RateLimiter(0.0), cache=cache)
-    with patch(
-        "market_intelligence_skill.providers.adapters._http_get_text",
-        side_effect=EvidenceProviderError("network down"),
+    with (
+        patch(
+            "market_intelligence_skill.providers.adapters._http_get_text",
+            side_effect=EvidenceProviderError("network down"),
+        ),
+        pytest.raises(EvidenceProviderError, match="network down"),
     ):
-        with pytest.raises(EvidenceProviderError, match="network down"):
-            p.fetch(q)
+        p.fetch(q)
 
     with pytest.raises(ValueError, match="User-Agent"):
         SECEdgarSubmissionsProvider(user_agent="invalid-no-email")
