@@ -1,0 +1,20 @@
+# Default configuration for Market Intelligence Analyst (Agensi Skill)
+skill_name: market-intelligence-analyst
+version: "0.1.0"
+
+evidence_policy:
+  require_citations: true
+  require_utc_timestamps: true
+  separate_facts_from_interpretation: true
+  forbid_naive_price_extrapolation: true
+  max_source_age_days: 30
+
+credibility_tiers:
+  primary_filing_or_policy: 1.0
+  major_financial_wire: 0.85
+  industry_trade_press: 0.70
+  unverified_blog_or_social: 0.35
+
+confidence_bounds:
+  min_sources_for_high_confidence: 3
+  sparse_coverage_threshold: 1
