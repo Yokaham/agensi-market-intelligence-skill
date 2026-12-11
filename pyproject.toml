@@ -20,12 +20,22 @@ dev = [
     "mypy>=1.10.0",
 ]
 
+[project.scripts]
+market-intel = "market_intelligence_skill.cli:main"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "live: optional live-network smoke tests (deselect with -m 'not live')",
+]
 
 [tool.mypy]
 python_version = "3.12"
 strict = true
+
+[[tool.mypy.overrides]]
+module = ["yaml"]
+ignore_missing_imports = true
 
 [tool.ruff]
 line-length = 100

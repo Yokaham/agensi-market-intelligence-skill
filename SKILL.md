@@ -23,3 +23,20 @@ An evidence-first research workflow for investigating financial markets, compani
 3. Assess source credibility and relevance.
 4. Synthesize sentiment and asset-specific favorability with explicit confidence and uncertainty bounds.
 5. Emit a structured `ResearchReport` separating verified facts, risks, and interpretations.
+
+## Usage
+```python
+from market_intelligence_skill import render_markdown, research
+
+report = research(
+    subject="NVIDIA",
+    question="Assess NVIDIA's competitive position and major business risks.",
+    as_of="2026-12-11T00:00:00Z",
+)
+print(render_markdown(report))
+```
+
+CLI:
+```bash
+python -m market_intelligence_skill "NVIDIA" --question "Assess competitive position and risks." --format markdown
+```

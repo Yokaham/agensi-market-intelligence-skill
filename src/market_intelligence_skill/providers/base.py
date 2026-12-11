@@ -161,8 +161,10 @@ class EvidenceProvider(ABC):
 
     def fetch(self, query: EvidenceQuery) -> list[EvidenceItem]:
         """Fetch deduplicated, rate-limited, cached, and anti-lookahead-filtered evidence."""
+        extra_key = ",".join(f"{k}={v}" for k, v in sorted(query.extra.items()))
         cache_key = (
-            f"{self.provider_name}:{query.subject.strip().upper()}:{query.category}:{query.limit}"
+            f"{self.provider_name}:{query.subject.strip().upper()}:"
+            f"{query.category}:{query.limit}:{extra_key}"
         )
         cached = self._cache.get(cache_key)
         if cached is not None:

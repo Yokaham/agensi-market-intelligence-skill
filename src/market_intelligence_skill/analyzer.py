@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
+from market_intelligence_skill.config import SkillConfig
 from market_intelligence_skill.models import (
     CredibilityTier,
     FactualClaim,
@@ -11,17 +12,15 @@ from market_intelligence_skill.models import (
     SentimentStance,
 )
 
-_CREDIBILITY_WEIGHTS: dict[CredibilityTier, float] = {
-    CredibilityTier.PRIMARY_FILING_OR_POLICY: 1.0,
-    CredibilityTier.MAJOR_FINANCIAL_WIRE: 0.85,
-    CredibilityTier.INDUSTRY_TRADE_PRESS: 0.70,
-    CredibilityTier.AGGREGATOR_OR_DISCOVERY: 0.50,
-    CredibilityTier.UNVERIFIED_BLOG_OR_SOCIAL: 0.35,
-}
-
 
 class MarketIntelligenceAnalyzer:
     """Synthesizes timestamped, cited claims into an evidence-bounded ResearchReport."""
+
+    def __init__(self, *, config: SkillConfig | None = None) -> None:
+        self._config = config or SkillConfig()
+        self._weights: dict[CredibilityTier, float] = (
+            self._config.credibility_tiers.to_tier_weights()
+        )
 
     def analyze(
         self,
@@ -64,27 +63,30 @@ class MarketIntelligenceAnalyzer:
         weighted_sum = 0.0
         total_weight = 0.0
         for claim in causal_claims:
-            w = _CREDIBILITY_WEIGHTS[claim.citation.credibility_tier] * max(
-                0.1, claim.relevance_score
-            )
+            w = self._weights[claim.citation.credibility_tier] * max(0.1, claim.relevance_score)
             weighted_sum += claim.polarity * w
             total_weight += w
 
         score = max(-1.0, min(1.0, weighted_sum / total_weight)) if total_weight > 0 else 0.0
-        coverage_factor = min(1.0, len(causal_claims) / 3.0)
+        min_high = self._config.confidence_bounds.min_sources_for_high_confidence
+        sparse_thresh = self._config.confidence_bounds.sparse_coverage_threshold
+        dir_thresh = self._config.evaluation.directional_score_threshold
+        coverage_factor = min(1.0, len(causal_claims) / float(min_high))
         confidence = round(min(1.0, abs(score) * 0.6 + coverage_factor * 0.4), 4)
 
-        if len(causal_claims) < 2:
-            limitations.append("Sparse source coverage (< 2 independent claims); low certainty.")
+        if len(causal_claims) <= sparse_thresh:
+            limitations.append(
+                f"Sparse source coverage (<= {sparse_thresh} independent claim(s)); low certainty."
+            )
 
         pos_count = sum(1 for c in causal_claims if c.polarity > 0.1)
         neg_count = sum(1 for c in causal_claims if c.polarity < -0.1)
         if pos_count > 0 and neg_count > 0:
             stance = SentimentStance.MIXED
             limitations.append("Conflicting evidence present across cited sources.")
-        elif score >= 0.15:
+        elif score >= dir_thresh:
             stance = SentimentStance.FAVORABLE
-        elif score <= -0.15:
+        elif score <= -dir_thresh:
             stance = SentimentStance.UNFAVORABLE
         else:
             stance = SentimentStance.UNCERTAIN
