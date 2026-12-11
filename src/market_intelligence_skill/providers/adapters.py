@@ -76,9 +76,11 @@ class YahooFinanceRSSProvider(EvidenceProvider):
         qs = urllib.parse.urlencode(
             {"s": query.subject.strip().upper(), "region": "US", "lang": "en-US"}
         )
+        timeout = max(0.05, query.timeout_seconds) if query.timeout_seconds is not None else 15.0
         xml_text = _http_get_text(
             f"{self.BASE_URL}?{qs}",
             headers={"User-Agent": "agensi-market-intelligence-skill/0.1"},
+            timeout=timeout,
         )
         return self.parse_rss(xml_text, query.subject, retrieved_at)
 
@@ -135,7 +137,8 @@ class SECEdgarSubmissionsProvider(EvidenceProvider):
             raise EvidenceProviderError("SECEdgarSubmissionsProvider requires query.extra['cik']")
         padded = cik.zfill(10)
         url = f"{self.BASE_URL}/CIK{padded}.json"
-        raw = _http_get_text(url, headers={"User-Agent": self.user_agent})
+        timeout = max(0.05, query.timeout_seconds) if query.timeout_seconds is not None else 15.0
+        raw = _http_get_text(url, headers={"User-Agent": self.user_agent}, timeout=timeout)
         return self.parse_submissions_json(json.loads(raw), padded, query.subject, retrieved_at)
 
     @staticmethod
@@ -192,9 +195,11 @@ class GDELTDocProvider(EvidenceProvider):
                 "sort": "DateDesc",
             }
         )
+        timeout = max(0.05, query.timeout_seconds) if query.timeout_seconds is not None else 15.0
         raw = _http_get_text(
             f"{self.BASE_URL}?{params}",
             headers={"User-Agent": "agensi-market-intelligence-skill/0.1"},
+            timeout=timeout,
         )
         return self.parse_gdelt_json(json.loads(raw), query.subject, retrieved_at)
 
@@ -234,9 +239,11 @@ class FederalReserveRSSProvider(EvidenceProvider):
         return "federal_reserve_rss"
 
     def _fetch_raw(self, query: EvidenceQuery, retrieved_at: datetime) -> list[EvidenceItem]:
+        timeout = max(0.05, query.timeout_seconds) if query.timeout_seconds is not None else 15.0
         xml_text = _http_get_text(
             self.FEED_URL,
             headers={"User-Agent": "agensi-market-intelligence-skill/0.1"},
+            timeout=timeout,
         )
         return self.parse_rss(xml_text, query.subject, retrieved_at)
 
