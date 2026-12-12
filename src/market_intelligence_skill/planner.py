@@ -86,7 +86,7 @@ class ResearchPlanner:
                             category="company_filing",
                             limit=request.limit_per_provider,
                             as_of=as_of,
-                            extra={"cik": cik},
+                            extra={"cik": cik, "question": request.question},
                         ),
                         rationale=f"Official SEC EDGAR filings for CIK {cik}.",
                     )

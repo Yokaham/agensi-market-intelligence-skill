@@ -19,3 +19,16 @@ credibility_tiers:
 confidence_bounds:
   min_sources_for_high_confidence: 3
   sparse_coverage_threshold: 1
+
+evaluation:
+  syndication_weight_factor: 0.15
+  directional_score_threshold: 0.15
+
+collection:
+  provider_timeout_seconds: 20.0
+  limit_per_provider: 20
+  # Optional: set a descriptive User-Agent with your real contact email to enable SEC EDGAR
+  # (e.g. "YourOrgResearch/1.0 (analyst@yourdomain.com)"). Placeholders are rejected.
+  sec_user_agent: null
+  sec_fetch_documents: true
+  sec_max_documents: 10

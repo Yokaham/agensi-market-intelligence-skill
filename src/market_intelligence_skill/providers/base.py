@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from market_intelligence_skill.models import (
+    ContentScope,
     CredibilityTier,
     FactualClaim,
     SourceCitation,
@@ -91,6 +92,16 @@ class EvidenceItem:
     retrieved_at: datetime
     credibility_tier: CredibilityTier
     observed_at: datetime | None = None
+    accepted_at: datetime | None = None
+    document_retrieved_at: datetime | None = None
+    content_scope: ContentScope = ContentScope.EXCERPT
+    accession_number: str | None = None
+    report_period: str | None = None
+    filing_form: str | None = None
+    filing_items: tuple[str, ...] = ()
+    extracted_sections: tuple[tuple[str, str], ...] = ()
+    excerpt_truncated: bool = False
+    retrieval_failure_reason: str | None = None
     entities: tuple[str, ...] = ()
     relevance_score: float = 0.8
     polarity: float = 0.0
@@ -100,6 +111,10 @@ class EvidenceItem:
             _ensure_utc(self.published_at)
         if self.observed_at is not None:
             _ensure_utc(self.observed_at)
+        if self.accepted_at is not None:
+            _ensure_utc(self.accepted_at)
+        if self.document_retrieved_at is not None:
+            _ensure_utc(self.document_retrieved_at)
         _ensure_utc(self.retrieved_at)
         if not self.title.strip():
             raise ValueError("EvidenceItem.title cannot be empty")
@@ -146,7 +161,12 @@ class EvidenceItem:
                 url=self.canonical_url,
                 published_at=self.published_at,
                 observed_at=self.observed_at,
+                accepted_at=self.accepted_at,
                 credibility_tier=self.credibility_tier,
+                content_scope=self.content_scope,
+                accession_number=self.accession_number,
+                report_period=self.report_period,
+                filing_items=self.filing_items,
             ),
             relevance_score=self.relevance_score,
             polarity=self.polarity,
@@ -254,9 +274,10 @@ class EvidenceProvider(ABC):
     def fetch(self, query: EvidenceQuery) -> list[EvidenceItem]:
         """Fetch deduplicated, rate-limited, cached, and anti-lookahead-filtered evidence."""
         extra_key = ",".join(f"{k}={v}" for k, v in sorted(query.extra.items()))
+        as_of_key = query.as_of.isoformat() if query.as_of is not None else "none"
         cache_key = (
             f"{self.provider_name}:{query.subject.strip().upper()}:"
-            f"{query.category}:{query.limit}:{extra_key}"
+            f"{query.category}:{query.limit}:{as_of_key}:{extra_key}"
         )
         cached = self._cache.get(cache_key)
         if cached is not None:

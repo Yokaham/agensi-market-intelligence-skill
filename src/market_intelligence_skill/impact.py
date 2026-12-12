@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 
 from market_intelligence_skill.models import (
+    ContentScope,
     EvaluatedEvidence,
     EvidenceStrength,
     ImpactAssessment,
@@ -254,6 +255,7 @@ class ImpactAssessor:
         has_primary_direct = any(
             e.relevance_level == RelevanceLevel.DIRECT
             and e.evidence_strength == EvidenceStrength.DIRECT_FACT
+            and e.content_scope != ContentScope.METADATA_ONLY
             for e in items
         )
         if (

@@ -55,8 +55,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--sec-user-agent",
-        default="AgensiMarketIntelligenceSkill/0.2 (research@example.com)",
-        help="Descriptive User-Agent with contact email required by SEC EDGAR.",
+        default=None,
+        help="Descriptive User-Agent with your contact email (e.g. 'MyOrg/1.0 (you@org.com)') to enable SEC EDGAR.",
     )
     return parser
 

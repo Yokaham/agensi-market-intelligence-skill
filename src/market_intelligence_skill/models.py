@@ -16,6 +16,22 @@ class CredibilityTier(str, Enum):
     UNVERIFIED_BLOG_OR_SOCIAL = "UNVERIFIED_BLOG_OR_SOCIAL"
 
 
+class ContentScope(str, Enum):
+    """Scope of substantive content retrieved for an evidence item."""
+
+    METADATA_ONLY = "METADATA_ONLY"
+    EXCERPT = "EXCERPT"
+    FULL_TEXT = "FULL_TEXT"
+
+
+class MetadataClaimSupport(str, Enum):
+    """Whether a metadata-only record directly supports a specific claim."""
+
+    METADATA_FACT_SUPPORTED = "METADATA_FACT_SUPPORTED"
+    REQUIRES_DOCUMENT_CONTENT = "REQUIRES_DOCUMENT_CONTENT"
+    UNMATCHED = "UNMATCHED"
+
+
 class SentimentStance(str, Enum):
     """Qualitative assessment stance."""
 
@@ -40,9 +56,14 @@ class SourceCitation(BaseModel, frozen=True):
     url: str = ""
     published_at: datetime | None = None
     observed_at: datetime | None = None
+    accepted_at: datetime | None = None
     credibility_tier: CredibilityTier = CredibilityTier.MAJOR_FINANCIAL_WIRE
+    content_scope: ContentScope = ContentScope.EXCERPT
+    accession_number: str | None = None
+    report_period: str | None = None
+    filing_items: tuple[str, ...] = ()
 
-    @field_validator("published_at", "observed_at")
+    @field_validator("published_at", "observed_at", "accepted_at")
     @classmethod
     def validate_utc(cls, v: datetime | None) -> datetime | None:
         return _ensure_utc(v) if v is not None else None
@@ -275,9 +296,19 @@ class EvaluatedEvidence(BaseModel, frozen=True):
     category: str = Field(min_length=1)
     published_at: datetime | None = None
     observed_at: datetime | None = None
+    accepted_at: datetime | None = None
     retrieved_at: datetime
+    document_retrieved_at: datetime | None = None
     age_days: float | None = Field(default=None, ge=0.0)
     credibility_tier: CredibilityTier
+    content_scope: ContentScope = ContentScope.EXCERPT
+    accession_number: str | None = None
+    report_period: str | None = None
+    filing_items: tuple[str, ...] = ()
+    extracted_sections: tuple[tuple[str, str], ...] = ()
+    excerpt_truncated: bool = False
+    retrieval_failure_reason: str | None = None
+    metadata_fact_supported: bool = False
     relevance_level: RelevanceLevel
     relevance_score: float = Field(ge=0.0, le=1.0)
     evidence_strength: EvidenceStrength
@@ -292,7 +323,7 @@ class EvaluatedEvidence(BaseModel, frozen=True):
     def validate_utc(cls, v: datetime) -> datetime:
         return _ensure_utc(v)
 
-    @field_validator("published_at", "observed_at")
+    @field_validator("published_at", "observed_at", "accepted_at", "document_retrieved_at")
     @classmethod
     def validate_optional_utc(cls, v: datetime | None) -> datetime | None:
         return _ensure_utc(v) if v is not None else None
@@ -361,8 +392,18 @@ class SourceRecord(BaseModel, frozen=True):
     canonical_url: str = ""
     published_at: datetime | None = None
     observed_at: datetime | None = None
+    accepted_at: datetime | None = None
     retrieved_at: datetime
+    document_retrieved_at: datetime | None = None
     credibility_tier: CredibilityTier
+    content_scope: ContentScope = ContentScope.EXCERPT
+    accession_number: str | None = None
+    report_period: str | None = None
+    filing_items: tuple[str, ...] = ()
+    extracted_sections: tuple[tuple[str, str], ...] = ()
+    excerpt_truncated: bool = False
+    retrieval_failure_reason: str | None = None
+    metadata_fact_supported: bool = False
     relevance_level: RelevanceLevel
     source_provider: str = Field(min_length=1)
     evidence_strength: EvidenceStrength
@@ -372,7 +413,7 @@ class SourceRecord(BaseModel, frozen=True):
     def validate_utc(cls, v: datetime) -> datetime:
         return _ensure_utc(v)
 
-    @field_validator("published_at", "observed_at")
+    @field_validator("published_at", "observed_at", "accepted_at", "document_retrieved_at")
     @classmethod
     def validate_optional_utc(cls, v: datetime | None) -> datetime | None:
         return _ensure_utc(v) if v is not None else None

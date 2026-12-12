@@ -17,9 +17,14 @@ from market_intelligence_skill.config import (
     load_config,
 )
 from market_intelligence_skill.entity_resolution import EntityResolver
-from market_intelligence_skill.evaluator import EvidenceEvaluator, EvidenceNormalizer
+from market_intelligence_skill.evaluator import (
+    EvidenceEvaluator,
+    EvidenceNormalizer,
+    classify_metadata_claim,
+)
 from market_intelligence_skill.impact import ImpactAssessor
 from market_intelligence_skill.models import (
+    ContentScope,
     CredibilityTier,
     EntityCandidate,
     EntityRelationship,
@@ -34,6 +39,7 @@ from market_intelligence_skill.models import (
     ImpactDuration,
     ImpactMagnitude,
     IndependenceStatus,
+    MetadataClaimSupport,
     ProviderStatus,
     RelationshipStatus,
     RelationshipType,
@@ -57,6 +63,7 @@ __all__ = [
     "CollectionResult",
     "ConfidenceBoundsConfig",
     "ConfigurationError",
+    "ContentScope",
     "CredibilityTier",
     "CredibilityTiersConfig",
     "EntityCandidate",
@@ -80,6 +87,7 @@ __all__ = [
     "ImpactMagnitude",
     "IndependenceStatus",
     "MarketIntelligenceAnalyzer",
+    "MetadataClaimSupport",
     "PlannedQuery",
     "ProviderStatus",
     "RelationshipAnalyzer",
@@ -98,6 +106,7 @@ __all__ = [
     "SkillConfig",
     "SourceCitation",
     "SourceRecord",
+    "classify_metadata_claim",
     "default_providers",
     "load_config",
     "render_markdown",

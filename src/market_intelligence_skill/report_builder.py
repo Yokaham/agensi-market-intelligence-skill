@@ -1,9 +1,11 @@
 """Structured ResearchReport builder and Markdown renderer."""
 
+import re
 from collections.abc import Sequence
 
 from market_intelligence_skill.collector import CollectionResult
 from market_intelligence_skill.models import (
+    ContentScope,
     EntityRelationship,
     EvaluatedEvidence,
     EvidenceStrength,
@@ -31,7 +33,12 @@ def _evidence_to_citation(ev: EvaluatedEvidence) -> SourceCitation:
         url=ev.canonical_url,
         published_at=ev.published_at,
         observed_at=ev.observed_at,
+        accepted_at=ev.accepted_at,
         credibility_tier=ev.credibility_tier,
+        content_scope=ev.content_scope,
+        accession_number=ev.accession_number,
+        report_period=ev.report_period,
+        filing_items=ev.filing_items,
     )
 
 
@@ -71,7 +78,7 @@ class ResearchReportBuilder:
         independent = [e for e in relevant if e.independence_status == IndependenceStatus.ORIGINAL]
 
         facts = tuple(_evidence_to_claim(e) for e in relevant)
-        findings = self._build_findings(independent or relevant)
+        findings = self._build_findings(independent or relevant, plan=plan)
         context = self._build_context(plan, relevant)
         opportunities = self._build_opportunities(independent or relevant)
         risks = self._build_risks(independent or relevant, impact)
@@ -92,8 +99,17 @@ class ResearchReportBuilder:
                 canonical_url=e.canonical_url,
                 published_at=e.published_at,
                 observed_at=e.observed_at,
+                accepted_at=e.accepted_at,
                 retrieved_at=e.retrieved_at,
+                document_retrieved_at=e.document_retrieved_at,
                 credibility_tier=e.credibility_tier,
+                content_scope=e.content_scope,
+                accession_number=e.accession_number,
+                report_period=e.report_period,
+                filing_items=e.filing_items,
+                extracted_sections=e.extracted_sections,
+                excerpt_truncated=e.excerpt_truncated,
+                retrieval_failure_reason=e.retrieval_failure_reason,
                 relevance_level=e.relevance_level,
                 source_provider=e.source_provider,
                 evidence_strength=e.evidence_strength,
@@ -125,7 +141,75 @@ class ResearchReportBuilder:
         )
 
     @staticmethod
-    def _build_findings(items: Sequence[EvaluatedEvidence]) -> tuple[ResearchFinding, ...]:
+    def _excerpt_addresses_question(ev: EvaluatedEvidence, plan: ResearchPlan | None) -> bool:
+        if plan is None:
+            return True
+        if ev.category != "company_filing" or ev.content_scope not in (
+            ContentScope.EXCERPT,
+            ContentScope.FULL_TEXT,
+        ):
+            return True
+        q = plan.request.question.strip()
+        q_lower = q.casefold()
+        if (
+            not q
+            or q == "Provide an evidence-based market intelligence assessment."
+            or q_lower.startswith(("assess ", "provide ", "summarize ", "evaluate "))
+        ):
+            return True
+        generic = {
+            "what",
+            "when",
+            "where",
+            "which",
+            "does",
+            "have",
+            "were",
+            "with",
+            "from",
+            "that",
+            "this",
+            "about",
+            "company",
+            "firm",
+            "face",
+            "recent",
+            "developments",
+            "report",
+            "reported",
+            "filing",
+            "filings",
+            "sec",
+            "form",
+            "evidence",
+            "assessment",
+            "intelligence",
+            "market",
+        }
+        entity_terms = {
+            t.casefold()
+            for t in (
+                plan.entity.query_name,
+                plan.entity.resolved_name,
+                *plan.entity.tickers,
+                *plan.entity.aliases,
+            )
+            if t.strip()
+        }
+        focus_tokens = [
+            tok
+            for tok in re.findall(r"[a-z0-9]{4,}", q.casefold())
+            if tok not in generic and tok not in entity_terms
+        ]
+        if not focus_tokens:
+            return True
+        haystack = f"{ev.title} {ev.summary}".casefold()
+        return any((tok in haystack or tok.rstrip("s") in haystack) for tok in focus_tokens)
+
+    @classmethod
+    def _build_findings(
+        cls, items: Sequence[EvaluatedEvidence], *, plan: ResearchPlan | None = None
+    ) -> tuple[ResearchFinding, ...]:
         findings: list[ResearchFinding] = []
         for ev in items[:10]:
             if ev.evidence_strength == EvidenceStrength.DIRECT_FACT:
@@ -142,14 +226,34 @@ class ResearchReportBuilder:
             else:
                 direction = ImpactDirection.NEUTRAL
 
-            magnitude = (
-                ImpactMagnitude.HIGH
-                if ev.relevance_level == RelevanceLevel.DIRECT and abs(ev.polarity) >= 0.4
-                else ImpactMagnitude.MEDIUM
-                if ev.relevance_level in (RelevanceLevel.DIRECT, RelevanceLevel.INDUSTRY)
-                else ImpactMagnitude.LOW
-            )
-            desc = f"{ev.title} — {ev.summary}" if ev.summary else ev.title
+            if ev.content_scope == ContentScope.METADATA_ONLY:
+                magnitude = ImpactMagnitude.LOW
+                if ev.metadata_fact_supported:
+                    conf = round(min(0.90, max(0.50, ev.effective_weight)), 3)
+                    desc = f"[METADATA FACT — filing contents not retrieved] {ev.title}"
+                else:
+                    conf = round(min(0.25, max(0.10, ev.effective_weight)), 3)
+                    desc = f"[METADATA ONLY — filing contents not retrieved] {ev.title}"
+            elif not cls._excerpt_addresses_question(ev, plan):
+                classification = FindingClassification.INTERPRETATION
+                magnitude = ImpactMagnitude.LOW
+                conf = round(min(0.40, max(0.15, ev.effective_weight)), 3)
+                desc = (
+                    f"[CONTEXTUAL EXCERPT — does not directly address question] "
+                    f"{ev.title} — {ev.summary}"
+                    if ev.summary
+                    else f"[CONTEXTUAL EXCERPT — does not directly address question] {ev.title}"
+                )
+            else:
+                magnitude = (
+                    ImpactMagnitude.HIGH
+                    if ev.relevance_level == RelevanceLevel.DIRECT and abs(ev.polarity) >= 0.4
+                    else ImpactMagnitude.MEDIUM
+                    if ev.relevance_level in (RelevanceLevel.DIRECT, RelevanceLevel.INDUSTRY)
+                    else ImpactMagnitude.LOW
+                )
+                conf = round(min(0.95, max(0.15, ev.effective_weight)), 3)
+                desc = f"{ev.title} — {ev.summary}" if ev.summary else ev.title
             findings.append(
                 ResearchFinding(
                     description=desc,
@@ -157,7 +261,7 @@ class ResearchReportBuilder:
                     citations=(_evidence_to_citation(ev),),
                     impact_direction=direction,
                     impact_magnitude=magnitude,
-                    confidence=round(min(0.95, max(0.15, ev.effective_weight)), 3),
+                    confidence=conf,
                 )
             )
         return tuple(findings)
@@ -186,9 +290,17 @@ class ResearchReportBuilder:
             ctx.append(f"Known ticker symbol(s): {', '.join(ent.tickers)}.")
         filings = [e for e in relevant if e.category == "company_filing"]
         if filings:
+            metadata_only_count = sum(
+                1 for f in filings if f.content_scope == ContentScope.METADATA_ONLY
+            )
+            scope_note = (
+                " (metadata only; filing contents not retrieved)"
+                if metadata_only_count == len(filings)
+                else ""
+            )
             ctx.append(
-                f"Observed {len(filings)} official regulatory filing(s) in the research window "
-                f"(latest: {filings[0].title})."
+                f"Observed {len(filings)} official regulatory filing(s) in the research window"
+                f"{scope_note} (latest: {filings[0].title})."
             )
         return tuple(ctx)
 
@@ -283,6 +395,47 @@ class ResearchReportBuilder:
                     f"observation timestamp ({ev.observed_at.isoformat()}) precedes "
                     f"reported publication timestamp ({ev.published_at.isoformat()}); "
                     "both timestamps preserved unchanged."
+                )
+        seen_meta_ids: set[str] = set()
+        for ev in relevant:
+            if ev.content_scope == ContentScope.METADATA_ONLY:
+                dedup_id = ev.accession_number or ev.item_id
+                if dedup_id not in seen_meta_ids:
+                    seen_meta_ids.add(dedup_id)
+                    reason_part = (
+                        f" Reason: {ev.retrieval_failure_reason}"
+                        if ev.retrieval_failure_reason
+                        else ""
+                    )
+                    gaps.append(
+                        f"Metadata-only evidence for '{ev.title}' ({dedup_id}): "
+                        f"filing contents were not retrieved or analyzed.{reason_part}"
+                    )
+        seen_trunc_ids: set[str] = set()
+        seen_offtopic_ids: set[str] = set()
+        for ev in relevant:
+            dedup_id = ev.accession_number or ev.item_id
+            if (
+                ev.content_scope == ContentScope.EXCERPT
+                and ev.excerpt_truncated
+                and dedup_id not in seen_trunc_ids
+            ):
+                seen_trunc_ids.add(dedup_id)
+                gaps.append(
+                    f"Truncated excerpt for '{ev.title}' ({dedup_id}): "
+                    "only selected passages within the character budget were extracted; "
+                    "full filing was not analyzed."
+                )
+            if (
+                ev.category == "company_filing"
+                and ev.content_scope in (ContentScope.EXCERPT, ContentScope.FULL_TEXT)
+                and not ResearchReportBuilder._excerpt_addresses_question(ev, plan)
+                and dedup_id not in seen_offtopic_ids
+            ):
+                seen_offtopic_ids.add(dedup_id)
+                gaps.append(
+                    f"Authentic filing evidence was retrieved for '{ev.title}' ({dedup_id}), "
+                    "but the extracted passage does not directly address the specific research question."
                 )
         return tuple(gaps)
 
@@ -379,9 +532,10 @@ def render_markdown(report: ResearchReport) -> str:
             cites = ", ".join(
                 f"[{c.publisher}]({c.url})" if c.url else c.publisher for c in f.citations
             )
+            scopes = "/".join(dict.fromkeys(c.content_scope.value for c in f.citations))
             lines.append(
                 f"{idx}. **[{f.classification.value}]** {f.description} "
-                f"(Impact: {f.impact_direction.value}/{f.impact_magnitude.value}, "
+                f"(Scope: {scopes}, Impact: {f.impact_direction.value}/{f.impact_magnitude.value}, "
                 f"Confidence: {f.confidence:.2f}; Sources: {cites})"
             )
     else:
@@ -479,11 +633,38 @@ def render_markdown(report: ResearchReport) -> str:
                 if src.observed_at is not None
                 else ""
             )
+            acc_part = f" | Accession: `{src.accession_number}`" if src.accession_number else ""
+            period_part = f" | Report Period: `{src.report_period}`" if src.report_period else ""
+            acc_time_part = (
+                f" | Accepted: `{src.accepted_at.isoformat()}`"
+                if src.accepted_at is not None
+                else ""
+            )
+            items_part = (
+                f" | 8-K Items: `{', '.join(src.filing_items)}`" if src.filing_items else ""
+            )
+            sec_headings = [h for h, _ in src.extracted_sections if h]
+            sections_part = (
+                f" | Excerpt Sections: `{', '.join(sec_headings)}`" if sec_headings else ""
+            )
+            doc_ret_part = (
+                f" | Document Retrieved: `{src.document_retrieved_at.isoformat()}`"
+                if src.document_retrieved_at is not None
+                else ""
+            )
+            fail_part = (
+                f" | Retrieval Note: {src.retrieval_failure_reason}"
+                if src.retrieval_failure_reason
+                else ""
+            )
+            trunc_part = " (truncated)" if src.excerpt_truncated else ""
             lines.append(
                 f"- **{src.title}** | Publisher: {src.publisher} | URL: {url_str} | "
-                f"Published: `{pub_str}`{obs_part} | "
-                f"Retrieved: `{src.retrieved_at.isoformat()}` | "
+                f"Published: `{pub_str}`{obs_part}{acc_time_part} | "
+                f"Retrieved: `{src.retrieved_at.isoformat()}`{doc_ret_part} | "
                 f"Credibility: `{src.credibility_tier.value}` | "
+                f"Scope: `{src.content_scope.value}`{trunc_part}{acc_part}{period_part}{items_part}"
+                f"{sections_part}{fail_part} | "
                 f"Relevance: `{src.relevance_level.value}` | "
                 f"Strength: `{src.evidence_strength.value}`"
             )

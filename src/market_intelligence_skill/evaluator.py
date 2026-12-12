@@ -7,14 +7,17 @@ from collections.abc import Sequence
 
 from market_intelligence_skill.collector import CollectedEvidence
 from market_intelligence_skill.models import (
+    ContentScope,
     CredibilityTier,
     EntityResolution,
     EvaluatedEvidence,
     EvidenceStrength,
     IndependenceStatus,
+    MetadataClaimSupport,
     RelevanceLevel,
 )
 from market_intelligence_skill.planner import ResearchPlan
+from market_intelligence_skill.providers.base import EvidenceItem
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _WORD_RE = re.compile(r"[a-z0-9]+")
@@ -33,6 +36,80 @@ _STRENGTH_WEIGHTS: dict[EvidenceStrength, float] = {
     EvidenceStrength.SECONDARY_INTERPRETATION: 0.55,
     EvidenceStrength.SPECULATION: 0.25,
 }
+
+_CONTENT_SCOPE_WEIGHTS: dict[ContentScope, float] = {
+    ContentScope.FULL_TEXT: 1.0,
+    ContentScope.EXCERPT: 0.90,
+    ContentScope.METADATA_ONLY: 0.25,
+}
+
+_SUBSTANTIVE_CONTENT_CUE_RE = re.compile(
+    r"\b(?:revenue|sales|earnings|eps|profit|profits|margin|margins|guidance|outlook|"
+    r"risk\s+factors?|business\s+risks?|md&a|management\s+discussion|management\s+commentary|"
+    r"operational\s+change|acquisition|merger|lawsuit|regulatory\s+issue|"
+    r"material\s+event\s+details|balance\s+sheet|cash\s+flow|debt|segment)\b",
+    re.IGNORECASE,
+)
+
+_FILING_EXISTENCE_CUE_RE = re.compile(
+    r"\b(?:did\s+.+\s+(?:file|submit\s+a\s+(?:sec\s+)?filing)|filed\s+a|filing\s+exist|"
+    r"submit(?:ted)?\s+a\s+(?:sec\s+)?filing|confirm\s+.+\s+filing|which\s+(?:sec\s+)?form|"
+    r"filing\s+date|filed\s+on|when\s+did\s+.+\s+file|report(?:ing)?\s+period|"
+    r"period\s+ended|accession\s+number|8-k\s+items?|filing\s+items?|item\s+codes?)\b",
+    re.IGNORECASE,
+)
+
+
+def classify_metadata_claim(claim_text: str, item: EvidenceItem) -> MetadataClaimSupport:
+    """Determine conservatively whether a METADATA_ONLY record directly supports *claim_text*.
+
+    Uses only structured metadata fields (never synthetic descriptions or broad keywords).
+    Any substantive financial/risk/operational content cue forces REQUIRES_DOCUMENT_CONTENT.
+    """
+    text = claim_text.strip()
+    if not text:
+        return MetadataClaimSupport.UNMATCHED
+    if item.credibility_tier != CredibilityTier.PRIMARY_FILING_OR_POLICY:
+        return MetadataClaimSupport.UNMATCHED
+    if item.category != "company_filing":
+        return MetadataClaimSupport.UNMATCHED
+    if _SUBSTANTIVE_CONTENT_CUE_RE.search(text):
+        return MetadataClaimSupport.REQUIRES_DOCUMENT_CONTENT
+
+    text_lower = text.casefold()
+    # 1. Accession number match
+    if item.accession_number and item.accession_number.casefold() in text_lower:
+        return MetadataClaimSupport.METADATA_FACT_SUPPORTED
+    # 2. Report period match
+    if item.report_period and (
+        item.report_period.casefold() in text_lower
+        or (
+            "report period" in text_lower
+            or "reporting period" in text_lower
+            or "period ended" in text_lower
+        )
+    ):
+        return MetadataClaimSupport.METADATA_FACT_SUPPORTED
+    # 3. 8-K item codes match
+    if item.filing_items and (
+        any(re.search(rf"(?<!\d){re.escape(code)}(?!\d)", text) for code in item.filing_items)
+        or "8-k item" in text_lower
+        or "filing item" in text_lower
+        or "item code" in text_lower
+    ):
+        return MetadataClaimSupport.METADATA_FACT_SUPPORTED
+    # 4. Filing date match
+    if item.published_at is not None:
+        fdate = item.published_at.date().isoformat()
+        if fdate in text or "filing date" in text_lower or "filed on" in text_lower:
+            return MetadataClaimSupport.METADATA_FACT_SUPPORTED
+    # 5. Form type or explicit filing-existence match
+    if item.filing_form and re.search(rf"\b{re.escape(item.filing_form.casefold())}\b", text_lower):
+        return MetadataClaimSupport.METADATA_FACT_SUPPORTED
+    if _FILING_EXISTENCE_CUE_RE.search(text):
+        return MetadataClaimSupport.METADATA_FACT_SUPPORTED
+    return MetadataClaimSupport.UNMATCHED
+
 
 _POSITIVE_TERMS: tuple[str, ...] = (
     "beats",
@@ -155,8 +232,18 @@ class EvidenceNormalizer:
                 category=item.category.strip() or "general",
                 published_at=item.published_at,
                 observed_at=item.observed_at,
+                accepted_at=item.accepted_at,
                 retrieved_at=item.retrieved_at,
+                document_retrieved_at=item.document_retrieved_at,
                 credibility_tier=item.credibility_tier,
+                content_scope=item.content_scope,
+                accession_number=item.accession_number,
+                report_period=item.report_period,
+                filing_form=item.filing_form,
+                filing_items=item.filing_items,
+                extracted_sections=item.extracted_sections,
+                excerpt_truncated=item.excerpt_truncated,
+                retrieval_failure_reason=item.retrieval_failure_reason,
                 entities=item.entities,
                 relevance_score=item.relevance_score,
                 polarity=pol,
@@ -199,8 +286,11 @@ class EvidenceEvaluator:
         if not eligible:
             return ()
 
-        # Build title clusters to detect syndicated / duplicated stories
+        # Build title clusters to detect syndicated / duplicated stories.
+        # SEC filings use accession_number (primary) or canonical_url (secondary) so
+        # distinct filings with similar titles (e.g. 8-K vs 10-Q) are never merged.
         clusters: list[tuple[str, frozenset[str]]] = []
+        sec_clusters: dict[str, str] = {}
         item_clusters: list[str] = []
 
         # Sort oldest-first briefly for cluster anchoring (earliest or highest credibility is original)
@@ -211,11 +301,28 @@ class EvidenceEvaluator:
                 e.item.timeline_timestamp,
             ),
         )
-        cluster_primary_id: dict[str, str] = {}
+        cluster_primary_assigned: set[str] = set()
 
         for entry in ordered:
+            if entry.item.category == "company_filing" or entry.item.accession_number:
+                filing_id = (
+                    f"sec:acc:{entry.item.accession_number}"
+                    if entry.item.accession_number
+                    else (
+                        f"sec:url:{entry.item.canonical_url}"
+                        if entry.item.canonical_url
+                        else f"sec:item:{entry.item.dedup_key}"
+                    )
+                )
+                matched_cid = sec_clusters.get(filing_id)
+                if matched_cid is None:
+                    matched_cid = hashlib.sha256(filing_id.encode("utf-8")).hexdigest()[:12]
+                    sec_clusters[filing_id] = matched_cid
+                item_clusters.append(matched_cid)
+                continue
+
             tokens = _title_tokens(entry.item.title)
-            matched_cid: str | None = None
+            matched_cid = None
             if tokens:
                 for cid, ctokens in clusters:
                     union = len(tokens | ctokens)
@@ -226,7 +333,6 @@ class EvidenceEvaluator:
                 sig = " ".join(sorted(tokens)) or entry.item.title.casefold()
                 matched_cid = hashlib.sha256(sig.encode("utf-8")).hexdigest()[:12]
                 clusters.append((matched_cid, tokens))
-                cluster_primary_id[matched_cid] = entry.item.dedup_key
             item_clusters.append(matched_cid)
 
         evaluated: list[EvaluatedEvidence] = []
@@ -261,15 +367,26 @@ class EvidenceEvaluator:
                 competitors=plan.competitor_names,
                 regulators=plan.regulator_names,
             )
+            metadata_support = (
+                classify_metadata_claim(plan.request.question, item)
+                if item.content_scope == ContentScope.METADATA_ONLY
+                else MetadataClaimSupport.UNMATCHED
+            )
+            metadata_fact_supported = (
+                metadata_support == MetadataClaimSupport.METADATA_FACT_SUPPORTED
+            )
             strength = self._assess_strength(
                 title=item.title,
                 summary=item.summary,
                 tier=item.credibility_tier,
                 category=item.category,
+                content_scope=item.content_scope,
+                metadata_fact_supported=metadata_fact_supported,
             )
 
-            is_primary_in_cluster = cluster_primary_id[cid] == item.dedup_key
+            is_primary_in_cluster = cid not in cluster_primary_assigned
             if is_primary_in_cluster:
+                cluster_primary_assigned.add(cid)
                 indep = IndependenceStatus.ORIGINAL
                 indep_factor = 1.0
             elif entry.source_provider in ("yahoo_finance_rss", "gdelt_doc_2"):
@@ -279,6 +396,11 @@ class EvidenceEvaluator:
                 indep = IndependenceStatus.DUPLICATE_CLUSTER
                 indep_factor = self._syndication_weight_factor
 
+            scope_factor = (
+                0.85
+                if (item.content_scope == ContentScope.METADATA_ONLY and metadata_fact_supported)
+                else _CONTENT_SCOPE_WEIGHTS[item.content_scope]
+            )
             effective_weight = round(
                 min(
                     1.0,
@@ -286,7 +408,8 @@ class EvidenceEvaluator:
                     * _STRENGTH_WEIGHTS[strength]
                     * max(0.05, rel_score)
                     * recency_factor
-                    * indep_factor,
+                    * indep_factor
+                    * scope_factor,
                 ),
                 4,
             )
@@ -303,9 +426,19 @@ class EvidenceEvaluator:
                     category=item.category,
                     published_at=item.published_at,
                     observed_at=item.observed_at,
+                    accepted_at=item.accepted_at,
                     retrieved_at=item.retrieved_at,
+                    document_retrieved_at=item.document_retrieved_at,
                     age_days=age_days,
                     credibility_tier=item.credibility_tier,
+                    content_scope=item.content_scope,
+                    accession_number=item.accession_number,
+                    report_period=item.report_period,
+                    filing_items=item.filing_items,
+                    extracted_sections=item.extracted_sections,
+                    excerpt_truncated=item.excerpt_truncated,
+                    retrieval_failure_reason=item.retrieval_failure_reason,
+                    metadata_fact_supported=metadata_fact_supported,
                     relevance_level=rel_level,
                     relevance_score=round(rel_score, 3),
                     evidence_strength=strength,
@@ -382,9 +515,17 @@ class EvidenceEvaluator:
         summary: str,
         tier: CredibilityTier,
         category: str,
+        content_scope: ContentScope = ContentScope.EXCERPT,
+        metadata_fact_supported: bool = False,
     ) -> EvidenceStrength:
         if tier == CredibilityTier.UNVERIFIED_BLOG_OR_SOCIAL:
             return EvidenceStrength.SPECULATION
+
+        if content_scope == ContentScope.METADATA_ONLY:
+            if metadata_fact_supported:
+                return EvidenceStrength.DIRECT_FACT
+            # Metadata-only records prove a filing exists, not what its substantive contents state.
+            return EvidenceStrength.REPORTED_CLAIM
 
         text = f"{title} {summary}".casefold()
         if any(w in text for w in ("rumor", "rumour", "speculation", "unconfirmed", "blog")):

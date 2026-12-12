@@ -16,24 +16,44 @@ from market_intelligence_skill.providers.adapters import (
     GDELTDocProvider,
     SECEdgarSubmissionsProvider,
     YahooFinanceRSSProvider,
+    validate_sec_user_agent,
 )
 from market_intelligence_skill.providers.base import EvidenceProvider
 from market_intelligence_skill.relationships import RelationshipAnalyzer
 from market_intelligence_skill.report_builder import ResearchReportBuilder
 
-_DEFAULT_SEC_USER_AGENT = "AgensiMarketIntelligenceSkill/0.2 (research@example.com)"
-
 
 def default_providers(
-    *, sec_user_agent: str = _DEFAULT_SEC_USER_AGENT
+    *,
+    sec_user_agent: str | None = None,
+    sec_fetch_documents: bool = True,
+    sec_max_documents: int = 10,
 ) -> tuple[EvidenceProvider, ...]:
-    """Instantiate the default set of public evidence providers."""
-    return (
+    """Instantiate default public evidence providers.
+
+    SEC EDGAR requires a user-configured User-Agent with real contact info.
+    When *sec_user_agent* is omitted, SEC EDGAR is not enabled automatically
+    rather than sending a fabricated placeholder identity.
+    """
+    providers: list[EvidenceProvider] = [
         YahooFinanceRSSProvider(),
-        SECEdgarSubmissionsProvider(user_agent=sec_user_agent),
         GDELTDocProvider(),
         FederalReserveRSSProvider(),
-    )
+    ]
+    if sec_user_agent is not None:
+        try:
+            validated = validate_sec_user_agent(sec_user_agent)
+        except ValueError as exc:
+            raise ConfigurationError(str(exc)) from exc
+        providers.insert(
+            1,
+            SECEdgarSubmissionsProvider(
+                user_agent=validated,
+                fetch_documents=sec_fetch_documents,
+                max_documents=sec_max_documents,
+            ),
+        )
+    return tuple(providers)
 
 
 def _parse_as_of(as_of: datetime | str | None) -> datetime | None:
@@ -64,7 +84,7 @@ class ResearchEngine:
         impact_assessor: ImpactAssessor | None = None,
         report_builder: ResearchReportBuilder | None = None,
         timeout_seconds: float | None = None,
-        sec_user_agent: str = _DEFAULT_SEC_USER_AGENT,
+        sec_user_agent: str | None = None,
     ) -> None:
         self.config = config or load_config()
         active_timeout = (
@@ -72,10 +92,17 @@ class ResearchEngine:
             if timeout_seconds is not None
             else self.config.collection.provider_timeout_seconds
         )
+        effective_sec_ua = (
+            sec_user_agent if sec_user_agent is not None else self.config.collection.sec_user_agent
+        )
         active_providers = (
             tuple(providers)
             if providers is not None
-            else default_providers(sec_user_agent=sec_user_agent)
+            else default_providers(
+                sec_user_agent=effective_sec_ua,
+                sec_fetch_documents=self.config.collection.sec_fetch_documents,
+                sec_max_documents=self.config.collection.sec_max_documents,
+            )
         )
         self.resolver = resolver or EntityResolver()
         self.planner = planner or ResearchPlanner()
@@ -133,7 +160,7 @@ def research(
     config: SkillConfig | None = None,
     config_path: str | Path | None = None,
     timeout_seconds: float | None = None,
-    sec_user_agent: str = _DEFAULT_SEC_USER_AGENT,
+    sec_user_agent: str | None = None,
 ) -> ResearchReport:
     """Programmatic entry point to investigate a company, industry, or policy topic."""
     if config is not None and config_path is not None:

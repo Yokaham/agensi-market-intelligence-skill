@@ -120,7 +120,12 @@ def _to_citation(ev: EvaluatedEvidence) -> SourceCitation:
         url=ev.canonical_url,
         published_at=ev.published_at,
         observed_at=ev.observed_at,
+        accepted_at=ev.accepted_at,
         credibility_tier=ev.credibility_tier,
+        content_scope=ev.content_scope,
+        accession_number=ev.accession_number,
+        report_period=ev.report_period,
+        filing_items=ev.filing_items,
     )
 
 

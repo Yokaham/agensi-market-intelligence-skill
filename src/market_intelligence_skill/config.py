@@ -63,6 +63,9 @@ class CollectionConfig(BaseModel, frozen=True):
 
     provider_timeout_seconds: float = Field(default=20.0, ge=0.5, le=120.0)
     limit_per_provider: int = Field(default=20, ge=1, le=100)
+    sec_user_agent: str | None = None
+    sec_fetch_documents: bool = True
+    sec_max_documents: int = Field(default=10, ge=0, le=20)
 
 
 class SkillConfig(BaseModel, frozen=True):
