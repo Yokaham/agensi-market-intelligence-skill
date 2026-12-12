@@ -243,7 +243,11 @@ class EvidenceCollector:
 
         for entry in raw_collected:
             item = entry.item
-            if item.published_at > plan.as_of:
+            if (
+                (item.published_at is None and item.observed_at is None)
+                or (item.published_at is not None and item.published_at > plan.as_of)
+                or (item.observed_at is not None and item.observed_at > plan.as_of)
+            ):
                 filtered_out_of_window += 1
                 continue
             min_dt = (
@@ -251,7 +255,8 @@ class EvidenceCollector:
                 if item.credibility_tier == CredibilityTier.PRIMARY_FILING_OR_POLICY
                 else plan.window_start
             )
-            if item.published_at < min_dt:
+            ref_dt = item.published_at or item.observed_at
+            if ref_dt is not None and ref_dt < min_dt:
                 filtered_out_of_window += 1
                 continue
 
@@ -268,7 +273,7 @@ class EvidenceCollector:
                     deduped_map[key] = entry
 
         sorted_items = tuple(
-            sorted(deduped_map.values(), key=lambda e: e.item.published_at, reverse=True)
+            sorted(deduped_map.values(), key=lambda e: e.item.timeline_timestamp, reverse=True)
         )
         return CollectionResult(
             items=sorted_items,

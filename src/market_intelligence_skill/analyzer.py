@@ -10,7 +10,16 @@ from market_intelligence_skill.models import (
     ResearchReport,
     SentimentAssessment,
     SentimentStance,
+    SourceCitation,
 )
+
+
+def _is_eligible_as_of(citation: SourceCitation, as_of: datetime) -> bool:
+    if citation.published_at is None and citation.observed_at is None:
+        return False
+    if citation.published_at is not None and citation.published_at > as_of:
+        return False
+    return not (citation.observed_at is not None and citation.observed_at > as_of)
 
 
 class MarketIntelligenceAnalyzer:
@@ -32,8 +41,8 @@ class MarketIntelligenceAnalyzer:
         now = as_of or datetime.now(UTC)
         causal_claims = tuple(
             sorted(
-                (c for c in claims if c.citation.published_at <= now),
-                key=lambda c: c.citation.published_at,
+                (c for c in claims if _is_eligible_as_of(c.citation, now)),
+                key=lambda c: c.citation.published_at or c.citation.observed_at or now,
                 reverse=True,
             )
         )

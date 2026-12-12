@@ -38,13 +38,14 @@ class SourceCitation(BaseModel, frozen=True):
     title: str = Field(min_length=1)
     publisher: str = Field(min_length=1)
     url: str = ""
-    published_at: datetime
+    published_at: datetime | None = None
+    observed_at: datetime | None = None
     credibility_tier: CredibilityTier = CredibilityTier.MAJOR_FINANCIAL_WIRE
 
-    @field_validator("published_at")
+    @field_validator("published_at", "observed_at")
     @classmethod
-    def validate_utc(cls, v: datetime) -> datetime:
-        return _ensure_utc(v)
+    def validate_utc(cls, v: datetime | None) -> datetime | None:
+        return _ensure_utc(v) if v is not None else None
 
 
 class FactualClaim(BaseModel, frozen=True):
@@ -272,9 +273,10 @@ class EvaluatedEvidence(BaseModel, frozen=True):
     source_provider: str = Field(min_length=1)
     canonical_url: str = ""
     category: str = Field(min_length=1)
-    published_at: datetime
+    published_at: datetime | None = None
+    observed_at: datetime | None = None
     retrieved_at: datetime
-    age_days: float = Field(ge=0.0)
+    age_days: float | None = Field(default=None, ge=0.0)
     credibility_tier: CredibilityTier
     relevance_level: RelevanceLevel
     relevance_score: float = Field(ge=0.0, le=1.0)
@@ -285,10 +287,15 @@ class EvaluatedEvidence(BaseModel, frozen=True):
     entities: tuple[str, ...] = ()
     effective_weight: float = Field(ge=0.0, le=1.0)
 
-    @field_validator("published_at", "retrieved_at")
+    @field_validator("retrieved_at")
     @classmethod
     def validate_utc(cls, v: datetime) -> datetime:
         return _ensure_utc(v)
+
+    @field_validator("published_at", "observed_at")
+    @classmethod
+    def validate_optional_utc(cls, v: datetime | None) -> datetime | None:
+        return _ensure_utc(v) if v is not None else None
 
 
 class EntityRelationship(BaseModel, frozen=True):
@@ -352,17 +359,23 @@ class SourceRecord(BaseModel, frozen=True):
     title: str = Field(min_length=1)
     publisher: str = Field(min_length=1)
     canonical_url: str = ""
-    published_at: datetime
+    published_at: datetime | None = None
+    observed_at: datetime | None = None
     retrieved_at: datetime
     credibility_tier: CredibilityTier
     relevance_level: RelevanceLevel
     source_provider: str = Field(min_length=1)
     evidence_strength: EvidenceStrength
 
-    @field_validator("published_at", "retrieved_at")
+    @field_validator("retrieved_at")
     @classmethod
     def validate_utc(cls, v: datetime) -> datetime:
         return _ensure_utc(v)
+
+    @field_validator("published_at", "observed_at")
+    @classmethod
+    def validate_optional_utc(cls, v: datetime | None) -> datetime | None:
+        return _ensure_utc(v) if v is not None else None
 
 
 class ResearchRequest(BaseModel, frozen=True):

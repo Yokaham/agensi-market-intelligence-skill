@@ -119,8 +119,17 @@ def _to_citation(ev: EvaluatedEvidence) -> SourceCitation:
         publisher=ev.original_publisher,
         url=ev.canonical_url,
         published_at=ev.published_at,
+        observed_at=ev.observed_at,
         credibility_tier=ev.credibility_tier,
     )
+
+
+def _format_ev_date(ev: EvaluatedEvidence) -> str:
+    if ev.published_at is not None:
+        return ev.published_at.date().isoformat()
+    if ev.observed_at is not None:
+        return f"observed {ev.observed_at.date().isoformat()}"
+    return "date unknown"
 
 
 class RelationshipAnalyzer:
@@ -196,7 +205,7 @@ class RelationshipAnalyzer:
             conflicting: list[str] = []
 
             for e in ev_list:
-                snippet = f"{e.title} ({e.original_publisher}, {e.published_at.date().isoformat()})"
+                snippet = f"{e.title} ({e.original_publisher}, {_format_ev_date(e)})"
                 if _CONFLICT_CUE_RE.search(f"{e.title} {e.summary}"):
                     conflicting.append(snippet)
                 else:
@@ -214,7 +223,7 @@ class RelationshipAnalyzer:
             if conflicting:
                 base_conf = max(0.20, base_conf - 0.25)
 
-            latest_dt = max(e.published_at for e in ev_list)
+            latest_dt = max((e.published_at or e.observed_at or e.retrieved_at) for e in ev_list)
             relationships.append(
                 EntityRelationship(
                     source_entity=source_name,

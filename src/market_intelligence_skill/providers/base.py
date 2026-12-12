@@ -80,25 +80,34 @@ class EvidenceQuery:
 
 @dataclass(frozen=True)
 class EvidenceItem:
-    """Normalized provider output preserving publication/retrieval timestamps and provenance."""
+    """Normalized provider output preserving publication, observation, and retrieval timestamps."""
 
     canonical_url: str
     title: str
     summary: str
     publisher: str
     category: str
-    published_at: datetime
+    published_at: datetime | None
     retrieved_at: datetime
     credibility_tier: CredibilityTier
+    observed_at: datetime | None = None
     entities: tuple[str, ...] = ()
     relevance_score: float = 0.8
     polarity: float = 0.0
 
     def __post_init__(self) -> None:
-        _ensure_utc(self.published_at)
+        if self.published_at is not None:
+            _ensure_utc(self.published_at)
+        if self.observed_at is not None:
+            _ensure_utc(self.observed_at)
         _ensure_utc(self.retrieved_at)
         if not self.title.strip():
             raise ValueError("EvidenceItem.title cannot be empty")
+
+    @property
+    def timeline_timestamp(self) -> datetime:
+        """Best available chronological timestamp for ordering only (never substitutes for published_at)."""
+        return self.published_at or self.observed_at or self.retrieved_at
 
     @property
     def dedup_key(self) -> str:
@@ -136,6 +145,7 @@ class EvidenceItem:
                 publisher=self.publisher,
                 url=self.canonical_url,
                 published_at=self.published_at,
+                observed_at=self.observed_at,
                 credibility_tier=self.credibility_tier,
             ),
             relevance_score=self.relevance_score,
@@ -292,9 +302,14 @@ class EvidenceProvider(ABC):
         # Deduplicate preserving newest-first order
         seen: set[str] = set()
         deduped: list[EvidenceItem] = []
-        for item in sorted(items, key=lambda x: x.published_at, reverse=True):
-            if query.as_of is not None and item.published_at > query.as_of:
-                continue
+        for item in sorted(items, key=lambda x: x.timeline_timestamp, reverse=True):
+            if query.as_of is not None:
+                if item.published_at is None and item.observed_at is None:
+                    continue
+                if (item.published_at is not None and item.published_at > query.as_of) or (
+                    item.observed_at is not None and item.observed_at > query.as_of
+                ):
+                    continue
             key = item.dedup_key
             if key in seen:
                 continue

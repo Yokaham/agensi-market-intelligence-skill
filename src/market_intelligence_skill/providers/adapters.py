@@ -210,8 +210,9 @@ class GDELTDocProvider(EvidenceProvider):
         items: list[EvidenceItem] = []
         for art in payload.get("articles") or []:
             title = str(art.get("title") or "").strip()
-            pub_dt = _parse_utc(str(art.get("seendate") or ""))
-            if not title or pub_dt is None:
+            seen_dt = _parse_utc(str(art.get("seendate") or ""))
+            pub_dt = _parse_utc(str(art.get("pubdate") or art.get("published_at") or ""))
+            if not title or (seen_dt is None and pub_dt is None):
                 continue
             items.append(
                 EvidenceItem(
@@ -221,6 +222,7 @@ class GDELTDocProvider(EvidenceProvider):
                     publisher=str(art.get("domain") or "GDELT").strip(),
                     category="policy_and_macro",
                     published_at=pub_dt,
+                    observed_at=seen_dt,
                     retrieved_at=retrieved_at,
                     credibility_tier=CredibilityTier.AGGREGATOR_OR_DISCOVERY,
                     entities=(subject.upper(),),

@@ -30,8 +30,17 @@ def _evidence_to_citation(ev: EvaluatedEvidence) -> SourceCitation:
         publisher=ev.original_publisher,
         url=ev.canonical_url,
         published_at=ev.published_at,
+        observed_at=ev.observed_at,
         credibility_tier=ev.credibility_tier,
     )
+
+
+def _format_ev_date(ev: EvaluatedEvidence) -> str:
+    if ev.published_at is not None:
+        return ev.published_at.date().isoformat()
+    if ev.observed_at is not None:
+        return f"observed {ev.observed_at.date().isoformat()}"
+    return "date unknown"
 
 
 def _evidence_to_claim(ev: EvaluatedEvidence) -> FactualClaim:
@@ -82,6 +91,7 @@ class ResearchReportBuilder:
                 publisher=e.original_publisher,
                 canonical_url=e.canonical_url,
                 published_at=e.published_at,
+                observed_at=e.observed_at,
                 retrieved_at=e.retrieved_at,
                 credibility_tier=e.credibility_tier,
                 relevance_level=e.relevance_level,
@@ -185,7 +195,7 @@ class ResearchReportBuilder:
     @staticmethod
     def _build_opportunities(items: Sequence[EvaluatedEvidence]) -> tuple[str, ...]:
         opps = [
-            f"{e.title} [{e.original_publisher}, {e.published_at.date().isoformat()}]"
+            f"{e.title} [{e.original_publisher}, {_format_ev_date(e)}]"
             for e in items
             if e.polarity > 0.1 and e.evidence_strength != EvidenceStrength.SPECULATION
         ]
@@ -203,7 +213,7 @@ class ResearchReportBuilder:
         items: Sequence[EvaluatedEvidence], impact: ImpactAssessment
     ) -> tuple[str, ...]:
         risks = [
-            f"{e.title} [{e.original_publisher}, {e.published_at.date().isoformat()}]"
+            f"{e.title} [{e.original_publisher}, {_format_ev_date(e)}]"
             for e in items
             if e.polarity < -0.1
         ]
@@ -253,6 +263,27 @@ class ResearchReportBuilder:
             gaps.append(
                 f"{unrelated_count} retrieved item(s) were filtered as unrelated to the research subject."
             )
+        unverified_pub_count = sum(1 for e in relevant if e.published_at is None)
+        if unverified_pub_count > 0:
+            gaps.append(
+                f"{unverified_pub_count} relevant source(s) lacked a verified publisher "
+                "publication timestamp (only aggregator observation time available)."
+            )
+        seen_anomaly_ids: set[str] = set()
+        for ev in relevant:
+            if (
+                ev.published_at is not None
+                and ev.observed_at is not None
+                and ev.observed_at < ev.published_at
+                and ev.item_id not in seen_anomaly_ids
+            ):
+                seen_anomaly_ids.add(ev.item_id)
+                gaps.append(
+                    f"Provenance anomaly for '{ev.title}' ({ev.item_id}): "
+                    f"observation timestamp ({ev.observed_at.isoformat()}) precedes "
+                    f"reported publication timestamp ({ev.published_at.isoformat()}); "
+                    "both timestamps preserved unchanged."
+                )
         return tuple(gaps)
 
     @staticmethod
@@ -382,8 +413,19 @@ def render_markdown(report: ResearchReport) -> str:
     lines.extend(["## F. Recent Developments", ""])
     if report.recent_developments:
         for dev in report.recent_developments:
+            if dev.published_at is not None and dev.observed_at is not None:
+                ts_label = (
+                    f"Published: `{dev.published_at.isoformat()}` "
+                    f"(Observed: `{dev.observed_at.isoformat()}`)"
+                )
+            elif dev.published_at is not None:
+                ts_label = f"Published: `{dev.published_at.isoformat()}`"
+            elif dev.observed_at is not None:
+                ts_label = f"Observed (publication date unknown): `{dev.observed_at.isoformat()}`"
+            else:
+                ts_label = f"Date unknown (Retrieved: `{dev.retrieved_at.isoformat()}`)"
             lines.append(
-                f"- `{dev.published_at.isoformat()}` | **{dev.original_publisher}** "
+                f"- {ts_label} | **{dev.original_publisher}** "
                 f"({dev.credibility_tier.value}): {dev.title}"
             )
     else:
@@ -431,9 +473,15 @@ def render_markdown(report: ResearchReport) -> str:
     if report.sources:
         for src in report.sources:
             url_str = src.canonical_url or "N/A"
+            pub_str = src.published_at.isoformat() if src.published_at is not None else "Unknown"
+            obs_part = (
+                f" | Observed: `{src.observed_at.isoformat()}`"
+                if src.observed_at is not None
+                else ""
+            )
             lines.append(
                 f"- **{src.title}** | Publisher: {src.publisher} | URL: {url_str} | "
-                f"Published: `{src.published_at.isoformat()}` | "
+                f"Published: `{pub_str}`{obs_part} | "
                 f"Retrieved: `{src.retrieved_at.isoformat()}` | "
                 f"Credibility: `{src.credibility_tier.value}` | "
                 f"Relevance: `{src.relevance_level.value}` | "

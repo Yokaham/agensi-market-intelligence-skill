@@ -154,6 +154,7 @@ class EvidenceNormalizer:
                 publisher=item.publisher.strip() or entry.source_provider,
                 category=item.category.strip() or "general",
                 published_at=item.published_at,
+                observed_at=item.observed_at,
                 retrieved_at=item.retrieved_at,
                 credibility_tier=item.credibility_tier,
                 entities=item.entities,
@@ -187,7 +188,15 @@ class EvidenceEvaluator:
         collected: Sequence[CollectedEvidence],
         plan: ResearchPlan,
     ) -> tuple[EvaluatedEvidence, ...]:
-        if not collected:
+        eligible = [
+            e
+            for e in collected
+            if not (
+                (e.item.published_at is not None and e.item.published_at > plan.as_of)
+                or (e.item.observed_at is not None and e.item.observed_at > plan.as_of)
+            )
+        ]
+        if not eligible:
             return ()
 
         # Build title clusters to detect syndicated / duplicated stories
@@ -196,10 +205,10 @@ class EvidenceEvaluator:
 
         # Sort oldest-first briefly for cluster anchoring (earliest or highest credibility is original)
         ordered = sorted(
-            collected,
+            eligible,
             key=lambda e: (
                 -self._credibility_weights[e.item.credibility_tier],
-                e.item.published_at,
+                e.item.timeline_timestamp,
             ),
         )
         cluster_primary_id: dict[str, str] = {}
@@ -223,7 +232,27 @@ class EvidenceEvaluator:
         evaluated: list[EvaluatedEvidence] = []
         for entry, cid in zip(ordered, item_clusters, strict=True):
             item = entry.item
-            age_days = max(0.0, (plan.as_of - item.published_at).total_seconds() / 86400.0)
+            if item.published_at is not None:
+                pub_age = round(
+                    max(0.0, (plan.as_of - item.published_at).total_seconds() / 86400.0), 2
+                )
+                age_days: float | None = pub_age
+                recency_factor = max(
+                    0.35, 1.0 - (pub_age / max(30, plan.request.lookback_days * 2))
+                )
+            else:
+                # Publication time is unknown: do not report observation age as publication age,
+                # and cap recency boost so newly indexed old articles are not treated as breaking news.
+                age_days = None
+                if item.observed_at is not None:
+                    obs_age = max(0.0, (plan.as_of - item.observed_at).total_seconds() / 86400.0)
+                    recency_factor = min(
+                        0.60,
+                        max(0.35, 1.0 - (obs_age / max(30, plan.request.lookback_days * 2))),
+                    )
+                else:
+                    recency_factor = 0.50
+
             rel_level, rel_score = self._assess_relevance(
                 title=item.title,
                 summary=item.summary,
@@ -250,7 +279,6 @@ class EvidenceEvaluator:
                 indep = IndependenceStatus.DUPLICATE_CLUSTER
                 indep_factor = self._syndication_weight_factor
 
-            recency_factor = max(0.35, 1.0 - (age_days / max(30, plan.request.lookback_days * 2)))
             effective_weight = round(
                 min(
                     1.0,
@@ -274,8 +302,9 @@ class EvidenceEvaluator:
                     canonical_url=item.canonical_url,
                     category=item.category,
                     published_at=item.published_at,
+                    observed_at=item.observed_at,
                     retrieved_at=item.retrieved_at,
-                    age_days=round(age_days, 2),
+                    age_days=age_days,
                     credibility_tier=item.credibility_tier,
                     relevance_level=rel_level,
                     relevance_score=round(rel_score, 3),
@@ -288,7 +317,13 @@ class EvidenceEvaluator:
                 )
             )
 
-        return tuple(sorted(evaluated, key=lambda e: e.published_at, reverse=True))
+        return tuple(
+            sorted(
+                evaluated,
+                key=lambda e: e.published_at or e.observed_at or e.retrieved_at,
+                reverse=True,
+            )
+        )
 
     @staticmethod
     def _assess_relevance(
